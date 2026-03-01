@@ -1,0 +1,649 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  LayoutDashboard, 
+  Bike, 
+  Wrench, 
+  ShoppingCart, 
+  FileText, 
+  Plus, 
+  TrendingUp, 
+  Wallet, 
+  Camera,
+  Download,
+  X,
+  Image as ImageIcon,
+  History
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { io } from 'socket.io-client';
+import { format } from 'date-fns';
+import { jsPDF } from 'jspdf';
+import 'jspdf-autotable';
+import { Motorcycle, Maintenance, Sale, Stats, PLReportItem } from './types';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+const socket = io();
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'inventory' | 'maintenance' | 'sales' | 'reports'>('dashboard');
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [motorcycles, setMotorcycles] = useState<Motorcycle[]>([]);
+  const [maintenance, setMaintenance] = useState<Maintenance[]>([]);
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [reportData, setReportData] = useState<PLReportItem[]>([]);
+  
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [modalType, setModalType] = useState<'motor' | 'maintenance' | 'sale' | null>(null);
+  const [selectedMotorId, setSelectedMotorId] = useState<number | null>(null);
+
+  const fetchData = async () => {
+    try {
+      const [statsRes, motorRes, maintRes, salesRes, reportRes] = await Promise.all([
+        fetch('/api/stats'),
+        fetch('/api/motorcycles'),
+        fetch('/api/maintenance'),
+        fetch('/api/sales'),
+        fetch('/api/reports/pl')
+      ]);
+      
+      setStats(await statsRes.json());
+      setMotorcycles(await motorRes.json());
+      setMaintenance(await maintRes.json());
+      setSales(await salesRes.json());
+      setReportData(await reportRes.json());
+    } catch (err) {
+      console.error('Error fetching data:', err);
+    }
+  };
+
+  useEffect(() => {
+    fetchData();
+    socket.on('data_updated', fetchData);
+    return () => {
+      socket.off('data_updated');
+    };
+  }, []);
+
+  const formatIDR = (amount: number) => {
+    return new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: 'IDR',
+      minimumFractionDigits: 0
+    }).format(amount);
+  };
+
+  const generatePDF = () => {
+    const doc = new jsPDF();
+    doc.text('Laporan Rugi Laba - MotorKu', 14, 15);
+    
+    const tableData = reportData.map(item => [
+      item.name,
+      formatIDR(item.purchase_price),
+      formatIDR(item.sale_price),
+      formatIDR(item.totalMaintenance),
+      formatIDR(item.profit),
+      format(new Date(item.sale_date), 'dd/MM/yyyy')
+    ]);
+
+    (doc as any).autoTable({
+      head: [['Motor', 'Beli', 'Jual', 'Servis', 'Laba', 'Tanggal']],
+      body: tableData,
+      startY: 25,
+    });
+
+    doc.save(`Laporan_MotorKu_${format(new Date(), 'yyyyMMdd')}.pdf`);
+  };
+
+  const NavItem = ({ id, icon: Icon, label }: { id: typeof activeTab, icon: any, label: string }) => (
+    <button
+      onClick={() => setActiveTab(id)}
+      className={cn(
+        "flex items-center gap-3 px-4 py-3 rounded-xl transition-all w-full text-left",
+        activeTab === id 
+          ? "bg-indigo-600 text-white shadow-lg shadow-indigo-200" 
+          : "text-slate-500 hover:bg-slate-100"
+      )}
+    >
+      <Icon size={20} />
+      <span className="font-medium">{label}</span>
+    </button>
+  );
+
+  return (
+    <div className="flex min-h-screen bg-slate-50">
+      {/* Sidebar */}
+      <aside className="w-64 bg-white border-r border-slate-200 p-6 flex flex-col gap-8 hidden md:flex">
+        <div className="flex items-center gap-3 px-2">
+          <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-indigo-200">
+            <Bike size={24} />
+          </div>
+          <h1 className="text-xl font-bold tracking-tight">MotorKu</h1>
+        </div>
+
+        <nav className="flex flex-col gap-2">
+          <NavItem id="dashboard" icon={LayoutDashboard} label="Dashboard" />
+          <NavItem id="inventory" icon={Bike} label="Stok Motor" />
+          <NavItem id="maintenance" icon={Wrench} label="Servis & Part" />
+          <NavItem id="sales" icon={ShoppingCart} label="Penjualan" />
+          <NavItem id="reports" icon={FileText} label="Laporan P&L" />
+        </nav>
+
+        <div className="mt-auto p-4 bg-slate-50 rounded-2xl border border-slate-100">
+          <p className="text-xs text-slate-400 uppercase font-bold tracking-wider mb-2">Saldo Saat Ini</p>
+          <p className="text-lg font-bold text-slate-900">{stats ? formatIDR(stats.balance) : '...'}</p>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="flex-1 p-4 md:p-8 overflow-y-auto pb-24 md:pb-8">
+        <header className="flex justify-between items-center mb-8">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900 capitalize">{activeTab}</h2>
+            <p className="text-slate-500">Selamat datang kembali, pengelola MotorKu.</p>
+          </div>
+          <div className="flex gap-3">
+            {activeTab === 'reports' && (
+              <button onClick={generatePDF} className="btn-secondary">
+                <Download size={18} /> PDF
+              </button>
+            )}
+            <button 
+              onClick={() => {
+                setModalType('motor');
+                setIsModalOpen(true);
+              }}
+              className="btn-primary"
+            >
+              <Plus size={18} /> Beli Motor
+            </button>
+          </div>
+        </header>
+
+        {activeTab === 'dashboard' && stats && (
+          <div className="space-y-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+              <StatCard label="Modal Awal" value={formatIDR(stats.initialCapital)} icon={Wallet} color="blue" />
+              <StatCard label="Nilai Stok" value={formatIDR(stats.currentInventoryValue)} icon={Bike} color="indigo" />
+              <StatCard label="Total Laba" value={formatIDR(stats.realizedProfit)} icon={TrendingUp} color="emerald" />
+              <StatCard label="Total Biaya Servis" value={formatIDR(stats.totalMaintenance)} icon={Wrench} color="amber" />
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+              <div className="glass-card p-6">
+                <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
+                  <History size={20} className="text-indigo-600" /> Stok Terbaru
+                </h3>
+                <div className="space-y-4">
+                  {motorcycles.filter(m => m.status === 'Available').slice(0, 5).map(motor => (
+                    <div key={motor.id} className="flex items-center justify-between p-3 hover:bg-slate-50 rounded-xl transition-colors">
+                      <div className="flex items-center gap-3">
+                        <div className="w-12 h-12 bg-slate-100 rounded-lg overflow-hidden flex items-center justify-center">
+                          {motor.photo_url ? (
+                            <img src={motor.photo_url} alt={motor.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                          ) : (
+                            <Bike size={20} className="text-slate-400" />
+                          )}
+                        </div>
+                        <div>
+                          <p className="font-bold text-slate-900">{motor.name}</p>
+                          <p className="text-xs text-slate-500">{format(new Date(motor.purchase_date), 'dd MMM yyyy')}</p>
+                        </div>
+                      </div>
+                      <p className="font-bold text-indigo-600">{formatIDR(motor.purchase_price)}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="glass-card p-6">
+                <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
+                  <TrendingUp size={20} className="text-emerald-600" /> Penjualan Terakhir
+                </h3>
+                <div className="space-y-4">
+                  {sales.slice(0, 5).map(sale => (
+                    <div key={sale.id} className="flex items-center justify-between p-3 hover:bg-slate-50 rounded-xl transition-colors">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 bg-emerald-100 text-emerald-600 rounded-lg flex items-center justify-center">
+                          <ShoppingCart size={20} />
+                        </div>
+                        <div>
+                          <p className="font-bold text-slate-900">{sale.motor_name}</p>
+                          <p className="text-xs text-slate-500">Pembeli: {sale.buyer_name}</p>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-bold text-emerald-600">{formatIDR(sale.sale_price)}</p>
+                        <p className="text-[10px] text-slate-400">{format(new Date(sale.sale_date), 'dd MMM yyyy')}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'inventory' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {motorcycles.map(motor => (
+              <div key={motor.id} className="glass-card overflow-hidden group">
+                <div className="h-48 bg-slate-200 relative">
+                  {motor.photo_url ? (
+                    <img src={motor.photo_url} alt={motor.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-slate-400">
+                      <Bike size={48} />
+                    </div>
+                  )}
+                  <div className={cn(
+                    "absolute top-4 right-4 px-3 py-1 rounded-full text-xs font-bold shadow-sm",
+                    motor.status === 'Available' ? "bg-emerald-500 text-white" : "bg-slate-500 text-white"
+                  )}>
+                    {motor.status}
+                  </div>
+                </div>
+                <div className="p-6">
+                  <h3 className="text-lg font-bold text-slate-900 mb-1">{motor.name}</h3>
+                  <p className="text-slate-500 text-sm mb-4">Dibeli: {format(new Date(motor.purchase_date), 'dd MMM yyyy')}</p>
+                  <div className="flex justify-between items-center">
+                    <p className="text-xl font-bold text-indigo-600">{formatIDR(motor.purchase_price)}</p>
+                    {motor.status === 'Available' && (
+                      <div className="flex gap-2">
+                        <button 
+                          onClick={() => {
+                            setSelectedMotorId(motor.id);
+                            setModalType('maintenance');
+                            setIsModalOpen(true);
+                          }}
+                          className="p-2 bg-amber-100 text-amber-600 rounded-lg hover:bg-amber-200 transition-colors"
+                          title="Tambah Servis"
+                        >
+                          <Wrench size={18} />
+                        </button>
+                        <button 
+                          onClick={() => {
+                            setSelectedMotorId(motor.id);
+                            setModalType('sale');
+                            setIsModalOpen(true);
+                          }}
+                          className="p-2 bg-emerald-100 text-emerald-600 rounded-lg hover:bg-emerald-200 transition-colors"
+                          title="Jual Motor"
+                        >
+                          <ShoppingCart size={18} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {activeTab === 'maintenance' && (
+          <div className="glass-card overflow-hidden">
+            <table className="w-full text-left">
+              <thead className="bg-slate-50 border-bottom border-slate-200">
+                <tr>
+                  <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Motor</th>
+                  <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Tipe</th>
+                  <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Deskripsi</th>
+                  <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Biaya</th>
+                  <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Tanggal</th>
+                  <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Foto</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {maintenance.map(item => (
+                  <tr key={item.id} className="hover:bg-slate-50 transition-colors">
+                    <td className="px-6 py-4 font-bold text-slate-900">{item.motor_name}</td>
+                    <td className="px-6 py-4">
+                      <span className={cn(
+                        "px-2 py-1 rounded-md text-[10px] font-bold uppercase",
+                        item.type === 'Repair' ? "bg-amber-100 text-amber-600" : "bg-blue-100 text-blue-600"
+                      )}>
+                        {item.type}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4 text-slate-500 text-sm">{item.description}</td>
+                    <td className="px-6 py-4 font-bold text-slate-900">{formatIDR(item.cost)}</td>
+                    <td className="px-6 py-4 text-slate-500 text-sm">{format(new Date(item.date), 'dd/MM/yyyy')}</td>
+                    <td className="px-6 py-4">
+                      {item.photo_url && (
+                        <a href={item.photo_url} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline flex items-center gap-1 text-xs">
+                          <ImageIcon size={14} /> Lihat
+                        </a>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {activeTab === 'sales' && (
+          <div className="glass-card overflow-hidden">
+            <table className="w-full text-left">
+              <thead className="bg-slate-50 border-bottom border-slate-200">
+                <tr>
+                  <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Motor</th>
+                  <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Pembeli</th>
+                  <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Harga Beli</th>
+                  <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Harga Jual</th>
+                  <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Laba Kotor</th>
+                  <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Tanggal</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {sales.map(sale => (
+                  <tr key={sale.id} className="hover:bg-slate-50 transition-colors">
+                    <td className="px-6 py-4 font-bold text-slate-900">{sale.motor_name}</td>
+                    <td className="px-6 py-4 text-slate-500">{sale.buyer_name}</td>
+                    <td className="px-6 py-4 text-slate-400">{formatIDR(sale.purchase_price || 0)}</td>
+                    <td className="px-6 py-4 font-bold text-emerald-600">{formatIDR(sale.sale_price)}</td>
+                    <td className="px-6 py-4 font-bold text-indigo-600">{formatIDR(sale.sale_price - (sale.purchase_price || 0))}</td>
+                    <td className="px-6 py-4 text-slate-500 text-sm">{format(new Date(sale.sale_date), 'dd/MM/yyyy')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {activeTab === 'reports' && (
+          <div className="space-y-6">
+            <div className="glass-card p-6 grid grid-cols-1 md:grid-cols-3 gap-8">
+              <div className="text-center">
+                <p className="text-slate-400 text-xs uppercase font-bold mb-1">Total Unit Terjual</p>
+                <p className="text-3xl font-bold text-slate-900">{reportData.length}</p>
+              </div>
+              <div className="text-center border-x border-slate-100">
+                <p className="text-slate-400 text-xs uppercase font-bold mb-1">Total Laba Bersih</p>
+                <p className="text-3xl font-bold text-emerald-600">{formatIDR(reportData.reduce((sum, i) => sum + i.profit, 0))}</p>
+              </div>
+              <div className="text-center">
+                <p className="text-slate-400 text-xs uppercase font-bold mb-1">Rata-rata Laba/Unit</p>
+                <p className="text-3xl font-bold text-indigo-600">
+                  {reportData.length > 0 ? formatIDR(reportData.reduce((sum, i) => sum + i.profit, 0) / reportData.length) : 'Rp 0'}
+                </p>
+              </div>
+            </div>
+
+            <div className="glass-card overflow-hidden">
+              <table className="w-full text-left">
+                <thead className="bg-slate-50 border-bottom border-slate-200">
+                  <tr>
+                    <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Motor</th>
+                    <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Beli</th>
+                    <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Jual</th>
+                    <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Servis</th>
+                    <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Laba Bersih</th>
+                    <th className="px-6 py-4 text-xs font-bold text-slate-400 uppercase tracking-wider">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {reportData.map(item => (
+                    <tr key={item.id} className="hover:bg-slate-50 transition-colors">
+                      <td className="px-6 py-4 font-bold text-slate-900">{item.name}</td>
+                      <td className="px-6 py-4 text-slate-500">{formatIDR(item.purchase_price)}</td>
+                      <td className="px-6 py-4 text-emerald-600 font-medium">{formatIDR(item.sale_price)}</td>
+                      <td className="px-6 py-4 text-amber-600 font-medium">{formatIDR(item.totalMaintenance)}</td>
+                      <td className="px-6 py-4 font-bold text-indigo-600">{formatIDR(item.profit)}</td>
+                      <td className="px-6 py-4">
+                        <span className={cn(
+                          "px-2 py-1 rounded-md text-[10px] font-bold uppercase",
+                          item.profit > 0 ? "bg-emerald-100 text-emerald-600" : "bg-rose-100 text-rose-600"
+                        )}>
+                          {item.profit > 0 ? 'Untung' : 'Rugi'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Modals */}
+      <AnimatePresence>
+        {isModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsModalOpen(false)}
+              className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ scale: 0.9, opacity: 0, y: 20 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.9, opacity: 0, y: 20 }}
+              className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl overflow-hidden"
+            >
+              <div className="p-6 border-b border-slate-100 flex justify-between items-center">
+                <h3 className="text-xl font-bold text-slate-900">
+                  {modalType === 'motor' && 'Beli Motor Baru'}
+                  {modalType === 'maintenance' && 'Tambah Servis/Part'}
+                  {modalType === 'sale' && 'Catat Penjualan'}
+                </h3>
+                <button onClick={() => setIsModalOpen(false)} className="p-2 hover:bg-slate-100 rounded-full transition-colors">
+                  <X size={20} />
+                </button>
+              </div>
+
+              <div className="p-6">
+                {modalType === 'motor' && <MotorForm onSuccess={() => setIsModalOpen(false)} />}
+                {modalType === 'maintenance' && <MaintenanceForm motorId={selectedMotorId} onSuccess={() => setIsModalOpen(false)} />}
+                {modalType === 'sale' && <SaleForm motorId={selectedMotorId} onSuccess={() => setIsModalOpen(false)} />}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Mobile Nav */}
+      <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 p-2 flex justify-around md:hidden z-40">
+        <MobileNavItem id="dashboard" icon={LayoutDashboard} active={activeTab === 'dashboard'} onClick={setActiveTab} />
+        <MobileNavItem id="inventory" icon={Bike} active={activeTab === 'inventory'} onClick={setActiveTab} />
+        <MobileNavItem id="maintenance" icon={Wrench} active={activeTab === 'maintenance'} onClick={setActiveTab} />
+        <MobileNavItem id="sales" icon={ShoppingCart} active={activeTab === 'sales'} onClick={setActiveTab} />
+        <MobileNavItem id="reports" icon={FileText} active={activeTab === 'reports'} onClick={setActiveTab} />
+      </nav>
+    </div>
+  );
+}
+
+function StatCard({ label, value, icon: Icon, color }: { label: string, value: string, icon: any, color: 'blue' | 'indigo' | 'emerald' | 'amber' }) {
+  const colors = {
+    blue: "bg-blue-50 text-blue-600",
+    indigo: "bg-indigo-50 text-indigo-600",
+    emerald: "bg-emerald-50 text-emerald-600",
+    amber: "bg-amber-50 text-amber-600"
+  };
+
+  return (
+    <div className="glass-card p-6 flex items-start gap-4">
+      <div className={cn("w-12 h-12 rounded-2xl flex items-center justify-center", colors[color])}>
+        <Icon size={24} />
+      </div>
+      <div>
+        <p className="text-slate-400 text-xs uppercase font-bold tracking-wider mb-1">{label}</p>
+        <p className="text-xl font-bold text-slate-900">{value}</p>
+      </div>
+    </div>
+  );
+}
+
+function MobileNavItem({ id, icon: Icon, active, onClick }: { id: any, icon: any, active: boolean, onClick: any }) {
+  return (
+    <button 
+      onClick={() => onClick(id)}
+      className={cn(
+        "p-3 rounded-xl transition-all",
+        active ? "text-indigo-600 bg-indigo-50" : "text-slate-400"
+      )}
+    >
+      <Icon size={24} />
+    </button>
+  );
+}
+
+// --- Forms ---
+
+function MotorForm({ onSuccess }: { onSuccess: () => void }) {
+  const [loading, setLoading] = useState(false);
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setLoading(true);
+    const formData = new FormData(e.currentTarget);
+    try {
+      await fetch('/api/motorcycles', { method: 'POST', body: formData });
+      onSuccess();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <div>
+        <label className="block text-sm font-bold text-slate-700 mb-1">Nama Motor</label>
+        <input name="name" required className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="Contoh: Honda Vario 150 2020" />
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+        <div>
+          <label className="block text-sm font-bold text-slate-700 mb-1">Harga Beli</label>
+          <input name="purchase_price" type="number" required className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="8000000" />
+        </div>
+        <div>
+          <label className="block text-sm font-bold text-slate-700 mb-1">Tanggal Beli</label>
+          <input name="purchase_date" type="date" required className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none" defaultValue={new Date().toISOString().split('T')[0]} />
+        </div>
+      </div>
+      <div>
+        <label className="block text-sm font-bold text-slate-700 mb-1">Foto Motor</label>
+        <div className="relative">
+          <input name="photo" type="file" accept="image/*" className="hidden" id="photo-upload" />
+          <label htmlFor="photo-upload" className="w-full flex items-center justify-center gap-2 px-4 py-8 border-2 border-dashed border-slate-200 rounded-2xl cursor-pointer hover:bg-slate-50 transition-colors">
+            <Camera className="text-slate-400" />
+            <span className="text-slate-500 font-medium">Klik untuk upload foto</span>
+          </label>
+        </div>
+      </div>
+      <button disabled={loading} className="w-full btn-primary justify-center py-3">
+        {loading ? 'Menyimpan...' : 'Simpan Pembelian'}
+      </button>
+    </form>
+  );
+}
+
+function MaintenanceForm({ motorId, onSuccess }: { motorId: number | null, onSuccess: () => void }) {
+  const [loading, setLoading] = useState(false);
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setLoading(true);
+    const formData = new FormData(e.currentTarget);
+    if (motorId) formData.append('motorcycle_id', motorId.toString());
+    try {
+      await fetch('/api/maintenance', { method: 'POST', body: formData });
+      onSuccess();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <div>
+        <label className="block text-sm font-bold text-slate-700 mb-1">Tipe</label>
+        <select name="type" className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none">
+          <option value="Repair">Servis/Perbaikan</option>
+          <option value="Sparepart">Pembelian Sparepart</option>
+        </select>
+      </div>
+      <div>
+        <label className="block text-sm font-bold text-slate-700 mb-1">Deskripsi</label>
+        <textarea name="description" required className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="Ganti oli, ban depan, dll" rows={3} />
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+        <div>
+          <label className="block text-sm font-bold text-slate-700 mb-1">Biaya</label>
+          <input name="cost" type="number" required className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="150000" />
+        </div>
+        <div>
+          <label className="block text-sm font-bold text-slate-700 mb-1">Tanggal</label>
+          <input name="date" type="date" required className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none" defaultValue={new Date().toISOString().split('T')[0]} />
+        </div>
+      </div>
+      <div>
+        <label className="block text-sm font-bold text-slate-700 mb-1">Foto Sparepart/Nota</label>
+        <div className="relative">
+          <input name="photo" type="file" accept="image/*" className="hidden" id="maint-photo-upload" />
+          <label htmlFor="maint-photo-upload" className="w-full flex items-center justify-center gap-2 px-4 py-8 border-2 border-dashed border-slate-200 rounded-2xl cursor-pointer hover:bg-slate-50 transition-colors">
+            <Camera className="text-slate-400" />
+            <span className="text-slate-500 font-medium">Klik untuk upload foto</span>
+          </label>
+        </div>
+      </div>
+      <button disabled={loading} className="w-full btn-primary justify-center py-3">
+        {loading ? 'Menyimpan...' : 'Simpan Servis'}
+      </button>
+    </form>
+  );
+}
+
+function SaleForm({ motorId, onSuccess }: { motorId: number | null, onSuccess: () => void }) {
+  const [loading, setLoading] = useState(false);
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setLoading(true);
+    const data = Object.fromEntries(new FormData(e.currentTarget));
+    try {
+      await fetch('/api/sales', { 
+        method: 'POST', 
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...data, motorcycle_id: motorId }) 
+      });
+      onSuccess();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <div>
+        <label className="block text-sm font-bold text-slate-700 mb-1">Nama Pembeli</label>
+        <input name="buyer_name" required className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="Nama lengkap pembeli" />
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+        <div>
+          <label className="block text-sm font-bold text-slate-700 mb-1">Harga Jual</label>
+          <input name="sale_price" type="number" required className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="9500000" />
+        </div>
+        <div>
+          <label className="block text-sm font-bold text-slate-700 mb-1">Tanggal Jual</label>
+          <input name="sale_date" type="date" required className="w-full px-4 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none" defaultValue={new Date().toISOString().split('T')[0]} />
+        </div>
+      </div>
+      <button disabled={loading} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-3 rounded-xl transition-all active:scale-95 flex items-center gap-2 font-medium justify-center">
+        {loading ? 'Memproses...' : 'Konfirmasi Penjualan'}
+      </button>
+    </form>
+  );
+}
