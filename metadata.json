@@ -1,0 +1,7 @@
+{
+  "name": "MotorKu - Jual Beli Motor Bekas",
+  "description": "Aplikasi manajemen jual beli motor bekas dengan laporan rugi laba, pencatatan servis, dan pemantauan real-time.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
